@@ -391,6 +391,9 @@ object AppSettings {
     val downloadOnWifiOnly = bool("download_on_wifi_only", false, R_E)
     val autoRemoveWatchedDownloads = bool("auto_remove_watched_downloads", false, E)
 
+    /** iPhone and iPad: a background task runs the sync rules while the app is closed, on power and a network. */
+    val backgroundSyncRules = bool("background_sync_rules", true, E)
+
     /** The "background downloads are blocked" dialog was shown. */
     val backgroundDownloadWarningAck = bool("background_download_warning_ack", false, R_E)
 
@@ -536,7 +539,7 @@ object AppSettings {
             resumeMusicOnLaunch, subtitleFontSize, subtitleTextColor, subtitleBorderSize, subtitleBorderColor,
             subtitleBackgroundColor, subtitleBackgroundOpacity, subAssOverride, subtitleRenderResolution, subtitleBold,
             subtitleItalic, subtitleUseMargins, subtitlePosition, subtitleFont, customDownloadPath,
-            customDownloadPathType, downloadOnWifiOnly, autoRemoveWatchedDownloads, backgroundDownloadWarningAck,
+            customDownloadPathType, downloadOnWifiOnly, autoRemoveWatchedDownloads, backgroundSyncRules, backgroundDownloadWarningAck,
             downloadIncludeSpecials, downloadPathsNormalizedVersion, enableTraktWatchedSync, animeMappingsEtag,
             animeMappingsLastCheck, cleanedOldImageCache, supporterEntitlementCached, updateSkippedVersion,
             updateLastCheckTime, clientIdentifier, activeAppProfileId, profileMigrationDone, currentUserUuid,

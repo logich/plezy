@@ -72,7 +72,7 @@ internal class HubPage(
         start(
             listOf(
                 AppSettings.themeMode, AppSettings.customThemePalette, AppSettings.libraryDensity, AppSettings.downloadOnWifiOnly,
-                AppSettings.autoRemoveWatchedDownloads, AppSettings.videoPlayerNavigationEnabled, AppSettings.allowCasting,
+                AppSettings.autoRemoveWatchedDownloads, AppSettings.backgroundSyncRules, AppSettings.videoPlayerNavigationEnabled, AppSettings.allowCasting,
                 AppSettings.watchPartyRelayUrl, AppSettings.crashReporting, AppSettings.enableDebugLogging, AppSettings.showPlaybackInfo,
                 AppSettings.autoHidePlaybackInfo,
                 AppSettings.autoCheckUpdatesOnStartup,
@@ -162,6 +162,18 @@ internal class HubPage(
             T.settings.autoRemoveWatchedDownloadsDescription,
             SettingIcon.DELETE_SWEEP,
         ),
+        // iPhone and iPad run the rules in a background task; `ios` also names Apple TV, which has no downloads.
+        if (facts.ios && !facts.appleTv) {
+            rows.toggle(
+                BACKGROUND_SYNC_RULES,
+                AppSettings.backgroundSyncRules,
+                T.settings.backgroundSyncRules,
+                T.settings.backgroundSyncRulesDescription,
+                SettingIcon.SYNC,
+            )
+        } else {
+            null
+        },
         if (facts.android && facts.handheld) rows.slot(BACKGROUND_DOWNLOADS, SettingSlot.BACKGROUND_DOWNLOADS) else null,
     )
 
@@ -430,6 +442,7 @@ internal class HubPage(
         const val DOWNLOAD_LOCATION = "download_location"
         const val DOWNLOAD_ON_WIFI_ONLY = "download_on_wifi_only"
         const val AUTO_REMOVE_WATCHED = "auto_remove_watched_downloads"
+        const val BACKGROUND_SYNC_RULES = "background_sync_rules"
         const val BACKGROUND_DOWNLOADS = "background_downloads"
         const val VIDEO_PLAYER_CONTROLS = "video_player_controls"
         const val VIDEO_PLAYER_NAVIGATION = "video_player_navigation"

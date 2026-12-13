@@ -137,6 +137,51 @@ class HubPageTest {
     }
 
     @Test
+    fun iPhoneAndIPadShowBackgroundSyncRulesAfterAutoRemoveWatched() = runTest {
+        for (model in listOf("iPhone", "iPad")) {
+            val hub = settingsFixture(SettingsPlatform(os = "iOS", deviceModel = model, formFactor = FormFactor.HANDHELD, hasFileDialogs = false))
+                .page(SettingsPageId.HUB)
+            runCurrent()
+            val downloads = hub.state.groups.single { it.id == "downloads" }.rows.map { it.id }
+            assertEquals(listOf(Hub.DOWNLOAD_ON_WIFI_ONLY, Hub.AUTO_REMOVE_WATCHED, Hub.BACKGROUND_SYNC_RULES), downloads, model)
+            val row = hub.rowOf<SettingToggleRow>(Hub.BACKGROUND_SYNC_RULES)
+            assertEquals(T.settings.backgroundSyncRules, row.title)
+            assertEquals(T.settings.backgroundSyncRulesDescription, row.subtitle)
+            assertTrue(row.checked, "on until turned off")
+        }
+    }
+
+    @Test
+    fun backgroundSyncRulesIsOnlyOnIPhoneAndIPad() = runTest {
+        val platforms = listOf(
+            SettingsPlatform(os = "Android", formFactor = FormFactor.HANDHELD),
+            SettingsPlatform(os = "macOS"),
+            SettingsPlatform(os = "tvOS", isTv = true, formFactor = FormFactor.TV, appleTv = true, hasFileDialogs = false),
+            SettingsPlatform(),
+        )
+        for (platform in platforms) {
+            val hub = settingsFixture(platform).page(SettingsPageId.HUB)
+            runCurrent()
+            assertFalse(hub.has(Hub.BACKGROUND_SYNC_RULES), platform.device.platform)
+        }
+    }
+
+    @Test
+    fun backgroundSyncRulesToggleIsStored() = runTest {
+        val fixture = settingsFixture(SettingsPlatform(os = "iOS", deviceModel = "iPhone", formFactor = FormFactor.HANDHELD, hasFileDialogs = false))
+        val hub = fixture.page(SettingsPageId.HUB)
+        runCurrent()
+        hub.store.toggle(Hub.BACKGROUND_SYNC_RULES, false)
+        runCurrent()
+        assertFalse(fixture.data.deviceSettings.value(AppSettings.backgroundSyncRules))
+        assertFalse(hub.rowOf<SettingToggleRow>(Hub.BACKGROUND_SYNC_RULES).checked)
+
+        fixture.data.deviceSettings.set(AppSettings.backgroundSyncRules, true)
+        runCurrent()
+        assertTrue(hub.rowOf<SettingToggleRow>(Hub.BACKGROUND_SYNC_RULES).checked, "the row follows the stored setting")
+    }
+
+    @Test
     fun appearanceSubtitleFollowsThemeAndDensity() = runTest {
         val fixture = settingsFixture()
         val hub = fixture.page(SettingsPageId.HUB)

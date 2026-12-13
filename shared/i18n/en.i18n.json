@@ -374,6 +374,8 @@
     "downloadOnWifiOnlyDescription": "Prevent downloads when on cellular data",
     "autoRemoveWatchedDownloads": "Auto-remove watched downloads",
     "autoRemoveWatchedDownloadsDescription": "A download is deleted once it's watched, never while it plays",
+    "backgroundSyncRules": "Update sync rules in the background",
+    "backgroundSyncRulesDescription": "While charging, iOS can download your sync rules' new items when Plezy is closed",
     "cellularDownloadBlocked": "Downloads are blocked on cellular. Use Wi-Fi or change the setting.",
     "maxVolume": "Maximum Volume",
     "maxVolumePercent": "${percent}%",

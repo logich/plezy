@@ -63,7 +63,10 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.io.IOException
 import kotlinx.io.files.FileSystem
@@ -162,6 +165,16 @@ class DownloadManagerService internal constructor(
 
     private var isProcessingQueue = false
     private var queueRerunRequested = false
+
+    /** [launchQueue] runs not ended yet. */
+    private var queueRuns = 0
+    private val mutableQueueBusy = MutableStateFlow(false)
+
+    /**
+     * The queue is being handed to the downloader: from a download queued (or resumed) until [processQueue] ends,
+     * the moment between the two included, which a pass returning leaves open. iOS's background task waits on it.
+     */
+    val queueBusy: StateFlow<Boolean> = mutableQueueBusy.asStateFlow()
     private var isRepairingArtwork = false
     private var disposed = false
 
@@ -672,7 +685,7 @@ class DownloadManagerService internal constructor(
         }
         scope.launch { repairPendingSupplementaryDownloads() }
         scope.launch { repairMissingArtworkForDownloads() }
-        scope.launch {
+        launchQueue {
             try {
                 if (database.getNextQueueItem() != null) {
                     Log.i(TAG) { "Resuming queued downloads after app restart" }
@@ -751,7 +764,7 @@ class DownloadManagerService internal constructor(
             }
         }
         emitProgress(globalKey, QUEUED, 0)
-        scope.launch { processQueue(client) }
+        launchQueue { processQueue(client) }
         return stored
     }
 
@@ -772,6 +785,20 @@ class DownloadManagerService internal constructor(
 
     private fun mediaSourceIdForIndex(item: MediaItem, mediaIndex: Int): String? =
         item.mediaVersions?.getOrNull(mediaIndex)?.id?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** Starts [run] (which drives [processQueue]) after the caller returns, counting it in [queueBusy] from now. */
+    private fun launchQueue(run: suspend () -> Unit) {
+        queueRuns++
+        mutableQueueBusy.value = true
+        scope.launch {
+            try {
+                run()
+            } finally {
+                queueRuns--
+                mutableQueueBusy.value = queueRuns > 0
+            }
+        }
+    }
 
     /** Prepares and enqueues queued downloads until the queue is empty, blocked, or failing in a row. */
     private suspend fun processQueue(client: MediaBackend) {
@@ -829,7 +856,7 @@ class DownloadManagerService internal constructor(
         transitionStatus(globalKey, QUEUED, progress = row?.let(::storedPartsPercent))
         database.addToQueue(globalKey)
         val client = metadata.clientForDownloadKey(globalKey) ?: fallbackClient
-        if (client != null) scope.launch { processQueue(client) }
+        if (client != null) launchQueue { processQueue(client) }
     }
 
     /** What a stacked download earned with the files it stored, so a resume at a later file doesn't report 0%. */
@@ -1169,7 +1196,7 @@ class DownloadManagerService internal constructor(
                 transitionStatus(globalKey, QUEUED, progress = storedPartsPercent(row))
                 if (queueItemFor(globalKey) == null) database.addToQueue(globalKey)
                 val client = ctx?.client ?: metadata.clientForDownloadKey(globalKey)
-                if (client != null) scope.launch { processQueue(client) }
+                if (client != null) launchQueue { processQueue(client) }
                 return
             }
             Log.i(TAG) { "Downloading file ${partIndex + 1} of ${row.partCount} for $globalKey" }
@@ -1422,7 +1449,7 @@ class DownloadManagerService internal constructor(
             autoRetryTimers.remove(globalKey)
             performAutoRetry(globalKey)
         }
-        if (processQueueAfterProgress) scope.launch { processQueue(client) }
+        if (processQueueAfterProgress) launchQueue { processQueue(client) }
     }
 
     /**
@@ -1482,7 +1509,7 @@ class DownloadManagerService internal constructor(
         Log.e(TAG) { "Download permanently failed for $globalKey" }
         transitionStatus(globalKey, FAILED, errorMessage = errorMessage)
         database.removeFromQueue(globalKey)
-        metadata.clientForDownloadKey(globalKey)?.let { client -> scope.launch { processQueue(client) } }
+        metadata.clientForDownloadKey(globalKey)?.let { client -> launchQueue { processQueue(client) } }
     }
 
     private suspend fun performAutoRetry(globalKey: String) {
@@ -1605,7 +1632,7 @@ class DownloadManagerService internal constructor(
             completingKeys -= globalKey
             nextPart?.let { continueStackedDownload(globalKey, it, nextPartContext) }
             // The queue moves on, even after an error.
-            metadata.clientForDownloadKey(globalKey)?.let { client -> scope.launch { processQueue(client) } }
+            metadata.clientForDownloadKey(globalKey)?.let { client -> launchQueue { processQueue(client) } }
         }
     }
 

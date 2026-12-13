@@ -6,6 +6,8 @@ import com.edde746.plezy.crash.StartupMarks
 import com.edde746.plezy.crash.StartupPhase
 import com.edde746.plezy.crash.osDescription
 import com.edde746.plezy.data.recovery.DatabaseRecovery
+import com.edde746.plezy.downloads.BackgroundSyncOutcome
+import com.edde746.plezy.downloads.BackgroundSyncRunner
 import com.edde746.plezy.downloads.discardDownloaderTempFiles
 import com.edde746.plezy.downloads.openLocalDataWithDownloadRecovery
 import com.edde746.plezy.importer.EarlierReleaseImport
@@ -28,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -36,6 +39,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** What the app shows at its top level ([RootSession.screen]). */
 sealed interface RootScreen {
@@ -297,6 +301,26 @@ class RootSession(
             Log.w(TAG) { "the quit's teardown didn't finish within $EXIT_DEADLINE" }
         }
         close()
+    }
+
+    /**
+     * One background run of the sync rules (iOS's background task), with or without a screen: waits for [app], then
+     * [AppDownloads.runBackgroundSync]. The wait shares [BackgroundSyncRunner.BACKGROUND_READY_TIMEOUT] with the run's
+     * own waits, from this call. An app that isn't built in time, or whose start failed, is
+     * [BackgroundSyncOutcome.NotReady] (logged only: the database may not be open); a device without downloads is
+     * [BackgroundSyncOutcome.Disabled]. Cancelling it (the task's expiry) cancels the run, never the downloads.
+     */
+    suspend fun runBackgroundSync(): BackgroundSyncOutcome = withContext(main) {
+        val readyBy = TimeSource.Monotonic.markNow() + BackgroundSyncRunner.BACKGROUND_READY_TIMEOUT
+        val built = withTimeoutOrNull(BackgroundSyncRunner.BACKGROUND_READY_TIMEOUT) {
+            screen.first { it is RootScreen.Main || it is RootScreen.Failed }
+        }
+        val app = (built as? RootScreen.Main)?.app
+        if (app == null) {
+            Log.w(BackgroundSyncRunner.TAG) { "run ended: the app ${if (built == null) "wasn't built in time" else "failed to start"}" }
+            return@withContext BackgroundSyncOutcome.NotReady
+        }
+        app.downloads?.runBackgroundSync(readyBy) ?: BackgroundSyncOutcome.Disabled
     }
 
     /** Ends the running app. Later calls do nothing. */

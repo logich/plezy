@@ -28,9 +28,11 @@ import com.edde746.plezy.servers.WatchedThresholdSource
 import com.edde746.plezy.settings.AppSettings
 import com.edde746.plezy.strings.T
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -40,6 +42,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 class DownloadsControllerTest {
     private var harness: ControllerHarness? = null
@@ -313,6 +316,37 @@ class DownloadsControllerTest {
         h.load()
         assertEquals(0, h.controller.queueDownload(movie("m"), FakeMediaBackend("srv").apply { items = { null } }))
         assertEquals(DownloadedMediaStatus.PAUSED, h.controller.downloads["srv:m"]?.status)
+    }
+
+    @Test
+    fun awaitingTheRunningPassReturnsAtOnceWhenNoneRuns() = runTest {
+        val h = harness()
+        h.controller.ensureInitialized()
+        withContext(Dispatchers.Default) { withTimeout(5.seconds) { h.controller.awaitRunningPass() } }
+    }
+
+    @Test
+    fun awaitingTheRunningPassReturnsOnceItFinishesAndAPassAskedForMeanwhileIsDropped() = runTest {
+        val h = harness()
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val client = FakeMediaBackend("srv").apply {
+            playableDescendants = { started.complete(Unit); gate.await(); emptyList() }
+            items = { null }
+        }
+        h.servers.register(client)
+        h.controller.createSyncRule(srv, "show-a", SyncRuleTarget.SHOW, 1)
+        h.controller.ensureInitialized()
+        val pass = async { h.controller.autoDeleteAndSync(force = true) }
+        started.await()
+
+        val waiting = async { h.controller.awaitRunningPass() }
+        assertEquals(0, h.controller.autoDeleteAndSync(force = true), "a full pass asked for meanwhile doesn't run")
+        assertFalse(waiting.isCompleted)
+        gate.complete(Unit)
+        withContext(Dispatchers.Default) { withTimeout(5.seconds) { waiting.await() } }
+        assertEquals(0, pass.await())
+        assertEquals(1, client.calls.count { it.startsWith("fetchPlayableDescendants") }, "one pass ran")
     }
 
     @Test

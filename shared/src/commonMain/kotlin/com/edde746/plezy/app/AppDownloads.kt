@@ -3,6 +3,8 @@ package com.edde746.plezy.app
 import com.edde746.plezy.backend.MediaBackend
 import com.edde746.plezy.backend.net.MediaServerHttpClient
 import com.edde746.plezy.downloads.BackgroundSettingsTarget
+import com.edde746.plezy.downloads.BackgroundSyncOutcome
+import com.edde746.plezy.downloads.BackgroundSyncRunner
 import com.edde746.plezy.downloads.BackgroundWorkDiagnosticsService
 import com.edde746.plezy.downloads.BackgroundWorkProbe
 import com.edde746.plezy.downloads.DownloadArtworkService
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.io.files.SystemFileSystem
+import kotlin.time.TimeMark
 
 /**
  * The downloads of one running app ([AppSession.downloads]): the storage, the device's downloader, the download
@@ -163,6 +166,33 @@ class AppDownloads internal constructor(
         },
         scope = scope,
     )
+
+    /** Settings → Update sync rules in the background, as it changes: iOS schedules or cancels its task by it. */
+    val backgroundSyncEnabled: StateFlow<Boolean> =
+        data.deviceSettings.observe(AppSettings.backgroundSyncRules).current(AppSettings.backgroundSyncRules.default)
+
+    private val backgroundSync = BackgroundSyncRunner(
+        enabled = { data.deviceSettings.value(AppSettings.backgroundSyncRules) },
+        ensureInitialized = controller::ensureInitialized,
+        profilesRead = servers.profiles.hydrated,
+        activeProfileId = { servers.profiles.active.value?.id },
+        hasEnabledRules = { controller.hasEnabledSyncRules },
+        retryUnreachable = downloader::retryUnreachable,
+        serverOnline = servers.store.state.map { it.onlineServerIds.isNotEmpty() }.current(false),
+        storageStopped = { controller.downloadsStoppedForStorage },
+        awaitRunningPass = controller::awaitRunningPass,
+        runPass = { controller.autoDeleteAndSync(force = true) },
+        queue = downloader.queueState,
+        queueBusy = manager.queueBusy,
+        record = { data.deviceSettings.set(AppSettings.backgroundSyncLastRun, it) },
+        clock = { graph.clock.now().toEpochMilliseconds() },
+    )
+
+    /**
+     * One background run of the sync rules ([BackgroundSyncRunner]), the app possibly without a screen; [readyBy] ends
+     * the budget the wait for the app began.
+     */
+    suspend fun runBackgroundSync(readyBy: TimeMark): BackgroundSyncOutcome = backgroundSync.run(readyBy)
 
     /** The download dialogs on screen: one at a time across the app. */
     val dialogs = DownloadDialogs()

@@ -1666,6 +1666,12 @@ class DownloadsController internal constructor(
 
     val syncRulesSupported: Boolean get() = manager.downloadsSupported
 
+    /** The active profile has a sync rule that runs. Read once [ensureInitialized] returned: the rules load with it. */
+    val hasEnabledSyncRules: Boolean get() = syncRulesMap.values.any { it.enabled }
+
+    /** A storage failure stopped the queue: a rule pass then queues nothing ([runSyncRules] skips it). */
+    val downloadsStoppedForStorage: Boolean get() = manager.queueBlockedByStorageFailure
+
     /** Why each rule's last run failed, by its global key ([SyncRuleExecutor.failures]). */
     val syncRuleFailures: StateFlow<Map<String, Exception>> get() = syncRuleExecutor.failures
 
@@ -1901,7 +1907,9 @@ class DownloadsController internal constructor(
     }
 
     /** Offline watch actions drained and server state refreshed: auto-removal and a forced full pass. */
-    suspend fun onWatchStatesRefreshed() = autoDeleteAndSync(force = true)
+    suspend fun onWatchStatesRefreshed() {
+        autoDeleteAndSync(force = true)
+    }
 
     /** Added to playlist or collection [listId] of [serverId]: its rule, if it has one, runs now. */
     suspend fun onAddedToList(serverId: ServerId, listId: String): SyncRuleResult? = executeSyncRuleFor(syncRuleKeyFor(serverId, listId))
@@ -1921,15 +1929,27 @@ class DownloadsController internal constructor(
     }
 
     /**
-     * Auto-removal (when on), then the rules: [targetKeys] only (no cooldown), else a full pass ([force] bypasses the
-     * cooldown). Passes run one at a time; target keys arriving meanwhile run after the current pass.
+     * Returns once no pass of [autoDeleteAndSync] runs: at once when none does, else when it ends, and when a pass
+     * started meanwhile ends too. A full pass asked for while one runs is dropped, so a caller that must run its own
+     * waits here first, then calls [autoDeleteAndSync] before suspending again.
      */
-    suspend fun autoDeleteAndSync(targetKeys: List<String>? = null, force: Boolean = false) {
+    suspend fun awaitRunningPass() {
+        while (true) (autoDeleteRun ?: return).await()
+    }
+
+    /**
+     * Auto-removal (when on), then the rules: [targetKeys] only (no cooldown), else a full pass ([force] bypasses the
+     * cooldown). Passes run one at a time; target keys arriving meanwhile run after the current pass, and a full pass
+     * asked for meanwhile is dropped ([awaitRunningPass] waits for the one running). Returns how many downloads the
+     * rules queued: 0 for a pass that didn't run.
+     */
+    suspend fun autoDeleteAndSync(targetKeys: List<String>? = null, force: Boolean = false): Int {
         autoDeleteRun?.let {
             if (targetKeys != null) pendingSyncKeys += targetKeys
-            return
+            return 0
         }
         val run = CompletableDeferred<Unit>().also { autoDeleteRun = it }
+        var queued = 0
         try {
             refreshMetadataFromCache()
             if (autoRemoveWatchedDownloads()) {
@@ -1945,10 +1965,14 @@ class DownloadsController internal constructor(
                 for (key in targetKeys) {
                     if (!hasSyncRule(key)) continue
                     val result = executeSyncRuleFor(key)
-                    if (result != null && result.queuedCount > 0) _syncedNewEpisodes.tryEmit(syncedMessage(listOf(result)))
+                    if (result != null && result.queuedCount > 0) {
+                        queued += result.queuedCount
+                        _syncedNewEpisodes.tryEmit(syncedMessage(listOf(result)))
+                    }
                 }
             } else {
                 val synced = executeSyncRules(force)
+                queued = synced.sumOf { it.queuedCount }
                 if (synced.isNotEmpty()) _syncedNewEpisodes.tryEmit(syncedMessage(synced))
             }
         } finally {
@@ -1960,6 +1984,7 @@ class DownloadsController internal constructor(
                 scope.launch { autoDeleteAndSync(targetKeys = keys) }
             }
         }
+        return queued
     }
 
     // endregion

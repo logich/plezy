@@ -16,7 +16,9 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -101,6 +103,14 @@ class TaskDownloader internal constructor(
     private var configured = false
     private var reattached: CompletableDeferred<Unit>? = null
     private var lastActive: Pair<Boolean, Boolean>? = null
+    private var completedCount = 0
+    private val mutableQueueState = MutableStateFlow(TaskQueueState())
+
+    /**
+     * What the queue can do now, updated with [NativeDownloader]'s reports on the main thread: iOS's background task
+     * waits on it until nothing more can run.
+     */
+    val queueState: StateFlow<TaskQueueState> = mutableQueueState.asStateFlow()
     private val loaded = CompletableDeferred<Unit>()
 
     /** Document tasks' documents, by task id: [filePath] reads them from any thread. */
@@ -198,6 +208,8 @@ class TaskDownloader internal constructor(
 
     override suspend fun cancelTasksWithIds(taskIds: Collection<String>): Boolean = onMain {
         for (id in taskIds) cancel(id)
+        // A waiting task's cancel starts nothing, so nothing else updates the state.
+        updateActive()
         true
     }
 
@@ -356,6 +368,11 @@ class TaskDownloader internal constructor(
     }
 
     private fun updateActive() {
+        mutableQueueState.value = TaskQueueState(
+            canRunNow = tasks.values.any { it.status == TaskStatus.RUNNING || it.status == TaskStatus.WAITING_TO_RETRY || startable(it) },
+            unfinished = tasks.values.count { it.status == TaskStatus.ENQUEUED || it.status == TaskStatus.RUNNING || it.status == TaskStatus.WAITING_TO_RETRY },
+            completed = completedCount,
+        )
         val pending = tasks.values.filter {
             (it.status == TaskStatus.ENQUEUED && it.task.taskId !in unreachable) || it.status == TaskStatus.RUNNING || it.status == TaskStatus.WAITING_TO_RETRY
         }
@@ -364,6 +381,13 @@ class TaskDownloader internal constructor(
         lastActive = now
         platform.onActive(now.first, now.second)
     }
+
+    /**
+     * [stored] waits to start and could start now: enqueued, its server answered, the network allows it, and the
+     * downloader is [configure]d. The per-host and overall limits only order such tasks.
+     */
+    private fun startable(stored: StoredTask): Boolean =
+        configured && stored.status == TaskStatus.ENQUEUED && stored.task.taskId !in unreachable && networkAllows(stored.task)
 
     @OptIn(DelicateCoroutinesApi::class)
     private fun start(id: String, attached: CompletableDeferred<TransferResult>?) {
@@ -554,8 +578,10 @@ class TaskDownloader internal constructor(
         val task = stored.task
         val reason = run.reason
         when {
-            outcome is Outcome.Complete ->
+            outcome is Outcome.Complete -> {
+                completedCount++
                 report(update(stored.copy(status = TaskStatus.COMPLETE, progress = 1.0, expectedFileSize = outcome.bytes, exception = null)))
+            }
             reason == StopReason.CANCEL -> cancelled(stored)
             reason == StopReason.PAUSE -> {
                 val bytes = withContext(io) { partSize(part(stored)) } ?: 0L
@@ -838,3 +864,14 @@ class TaskDownloader internal constructor(
         }
     }
 }
+
+/**
+ * What [TaskDownloader]'s queue can do now ([TaskDownloader.queueState]).
+ *
+ * @property canRunNow a task runs or waits to retry, or an enqueued one could start: its server answered and the network
+ *   allows it. False when only tasks waiting for their server or for Wi-Fi remain.
+ * @property unfinished the tasks not done: running, waiting to retry, or enqueued (those waiting for their server or for
+ *   Wi-Fi included).
+ * @property completed the tasks completed since the process started.
+ */
+data class TaskQueueState(val canRunNow: Boolean = false, val unfinished: Int = 0, val completed: Int = 0)

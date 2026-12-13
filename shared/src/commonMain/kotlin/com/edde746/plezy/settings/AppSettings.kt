@@ -7,6 +7,7 @@ import com.edde746.plezy.data.settings.DeviceSettingsRepository
 import com.edde746.plezy.data.settings.DolbyVisionConversion
 import com.edde746.plezy.data.settings.SettingRange
 import com.edde746.plezy.data.settings.SkipMode
+import com.edde746.plezy.downloads.BackgroundSyncRecord
 import com.edde746.plezy.lang.LanguageTags
 import com.edde746.plezy.model.EpisodePosterMode
 import com.edde746.plezy.model.FormFactor
@@ -394,6 +395,9 @@ object AppSettings {
     /** iPhone and iPad: a background task runs the sync rules while the app is closed, on power and a network. */
     val backgroundSyncRules = bool("background_sync_rules", true, E)
 
+    /** The last background run of the sync rules ([backgroundSyncRules]): when, how it ended, its counts. This device's. */
+    val backgroundSyncLastRun = AppSetting<BackgroundSyncRecord?>("background_sync_last_run", null, BackgroundSyncRecord.serializer().nullable, policy = SettingPolicy.NONE)
+
     /** The "background downloads are blocked" dialog was shown. */
     val backgroundDownloadWarningAck = bool("background_download_warning_ack", false, R_E)
 
@@ -539,7 +543,7 @@ object AppSettings {
             resumeMusicOnLaunch, subtitleFontSize, subtitleTextColor, subtitleBorderSize, subtitleBorderColor,
             subtitleBackgroundColor, subtitleBackgroundOpacity, subAssOverride, subtitleRenderResolution, subtitleBold,
             subtitleItalic, subtitleUseMargins, subtitlePosition, subtitleFont, customDownloadPath,
-            customDownloadPathType, downloadOnWifiOnly, autoRemoveWatchedDownloads, backgroundSyncRules, backgroundDownloadWarningAck,
+            customDownloadPathType, downloadOnWifiOnly, autoRemoveWatchedDownloads, backgroundSyncRules, backgroundSyncLastRun, backgroundDownloadWarningAck,
             downloadIncludeSpecials, downloadPathsNormalizedVersion, enableTraktWatchedSync, animeMappingsEtag,
             animeMappingsLastCheck, cleanedOldImageCache, supporterEntitlementCached, updateSkippedVersion,
             updateLastCheckTime, clientIdentifier, activeAppProfileId, profileMigrationDone, currentUserUuid,

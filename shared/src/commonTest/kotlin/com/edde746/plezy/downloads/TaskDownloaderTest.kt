@@ -51,6 +51,61 @@ class TaskDownloaderTest {
     }
 
     @Test
+    fun theQueueStateFollowsEnqueueRunRetryAndFinish() = downloadsTest { h ->
+        val downloader = h.start()
+        assertEquals(TaskQueueState(), downloader.queueState.value)
+
+        downloader.enqueue(task(retries = 1))
+        h.settle()
+        assertEquals(TaskQueueState(canRunNow = true, unfinished = 1), downloader.queueState.value, "running")
+
+        h.fakeTransport.finish("film", TransferResult.Network("Reset"))
+        h.settle()
+        assertEquals(TaskStatus.WAITING_TO_RETRY, h.callbacks.statuses.last().status)
+        assertEquals(TaskQueueState(canRunNow = true, unfinished = 1), downloader.queueState.value, "waiting to retry")
+
+        h.advance(2.seconds)
+        writePart(h.fakeTransport.started.last(), 10)
+        h.fakeTransport.finish("film", TransferResult.Completed(10, null))
+        h.settle()
+        assertEquals(TaskQueueState(canRunNow = false, unfinished = 0, completed = 1), downloader.queueState.value)
+    }
+
+    @Test
+    fun theQueueCantRunWhenOnlyUnreachableOrWifiOnlyOnCellularTasksRemain() = downloadsTest { h ->
+        h.network(online = true, metered = true)
+        val downloader = h.start()
+        downloader.enqueue(task("wifi", requiresWiFi = true))
+        h.settle()
+        assertEquals(TaskQueueState(canRunNow = false, unfinished = 1), downloader.queueState.value, "Wi-Fi only on cellular")
+
+        downloader.enqueue(task("away", host = "away.example", retries = 0))
+        h.settle()
+        assertTrue(downloader.queueState.value.canRunNow)
+        h.fakeTransport.finish("away", TransferResult.Network("UnknownHostException"))
+        h.settle()
+        assertEquals(TaskQueueState(canRunNow = false, unfinished = 2), downloader.queueState.value, "its server gave no answer")
+
+        downloader.retryUnreachable()
+        h.settle()
+        assertTrue(downloader.queueState.value.canRunNow, "retried")
+    }
+
+    @Test
+    fun cancellingAWaitingTaskUpdatesTheQueueState() = downloadsTest { h ->
+        h.network(online = false)
+        val downloader = h.start()
+        val task = task()
+        downloader.enqueue(task)
+        h.settle()
+        assertEquals(1, downloader.queueState.value.unfinished)
+
+        downloader.cancelTasksWithIds(listOf(task.taskId))
+        h.settle()
+        assertEquals(TaskQueueState(), downloader.queueState.value)
+    }
+
+    @Test
     fun aCompletedTaskLandsAtItsFilePathAndReportsComplete() = downloadsTest(fake = false) { h ->
         h.serveCdn(bytes)
         val downloader = h.start()
